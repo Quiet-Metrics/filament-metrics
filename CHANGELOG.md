@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to `quiet-metrics/filament-metrics` are documented here.
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
+
+## [0.1.0] - 2026-12-28
+
+First public release, for Filament 4 and 5, Laravel 12 and 13 (PHP 8.3 minimum).
+
+### Added
+- **Audience page** for a Filament panel, added by `QuietMetricsPlugin::make()`: visitors online now, daily visitors (summed), page views, sessions, bounce rate and average duration, with their change on the previous period or on the same dates one year earlier.
+- **Period and comparison** chosen on the page: today, yesterday, last 7 or 30 days, this month, last month, last 12 months, or two dates.
+- **Chart and rankings**: visitors and page views over time; pages (viewed, entry, exit), sources (channel, referring site, campaign), countries, regions and languages, devices, browsers and systems, goals with their conversion rate, and custom events.
+- **Widgets usable on their own** in any dashboard: `AudienceOverview`, `AudienceChart`, `Breakdown` and `Goals`.
+- `authorize()` decides who sees the figures: one rule for the page and the widgets, checked again on every request.
+- One site per application, the one of `QUIET_METRICS_PUBLIC_KEY`: the same variable as the measurement SDK.
+- The read token stays on the server: sent over https only (localhost excepted), never through a redirect, never written in a page nor in a cache key. Answers are cached ten minutes, failures one minute.
+- English and French translations.

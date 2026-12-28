@@ -1,0 +1,57 @@
+{
+    "name": "quiet-metrics/filament-metrics",
+    "description": "Quiet Metrics dans Filament : une page Audience et des widgets qui lisent les statistiques d'un site sur l'API de lecture.",
+    "type": "library",
+    "license": "MIT",
+    "homepage": "https://quietmetrics.dev",
+    "authors": [
+        {
+            "name": "Alexandre Ribes (La Boîte à Code)",
+            "homepage": "https://laboiteacode.fr"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/Quiet-Metrics/filament-metrics/issues",
+        "source": "https://github.com/Quiet-Metrics/filament-metrics"
+    },
+    "keywords": [
+        "analytics",
+        "dashboard",
+        "filament",
+        "filament-plugin",
+        "laravel",
+        "privacy"
+    ],
+    "require": {
+        "php": ">=8.3",
+        "filament/filament": "^4.0 || ^5.0",
+        "illuminate/support": "^12.0 || ^13.0"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^10.0 || ^11.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "QuietMetrics\\Filament\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "QuietMetrics\\Filament\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "QuietMetrics\\Filament\\QuietMetricsFilamentServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable"
+}
