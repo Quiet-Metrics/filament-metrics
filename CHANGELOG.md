@@ -3,6 +3,15 @@
 All notable changes to `quiet-metrics/filament-metrics` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [0.1.1] - 2026-12-28
+
+### Added
+- **A cap on API calls**: 60 per minute at most for each application, so that changing dates endlessly cannot use up the token's allowance.
+- **Last known figures kept during an outage**, one hour at most, five minutes for the visitors online. A refused token still hides each figure the next time it is read.
+
+### Fixed
+- Several people opening the page at the same moment no longer send the same calls twice, and a rate-limited or failed call no longer replaces figures just received.
+
 ## [0.1.0] - 2026-12-28
 
 First public release, for Filament 4 and 5, Laravel 12 and 13 (PHP 8.3 minimum).

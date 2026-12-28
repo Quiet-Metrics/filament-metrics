@@ -4,11 +4,19 @@ declare(strict_types=1);
 
 namespace QuietMetrics\Filament\Tests;
 
+use Illuminate\Cache\Events\CacheMissed;
+use Illuminate\Cache\RateLimiter;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Sleep;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
+use QuietMetrics\Filament\Api\Period;
 use QuietMetrics\Filament\Api\StatsClient;
 use QuietMetrics\Filament\Widgets\AudienceChart;
 use QuietMetrics\Filament\Widgets\AudienceOverview;
@@ -225,6 +233,160 @@ final class WidgetsTest extends TestCase
         $this->travel(61)->seconds();
         $this->render(Goals::class);
         Http::assertSentCount(2);
+    }
+
+    public function test_known_figures_survive_an_outage_for_an_hour_at_most(): void
+    {
+        $isDown = false;
+        Http::fake(function () use (&$isDown) {
+            return $isDown ? Http::response([], 429) : Http::response(self::summary());
+        });
+        $status = fn (): string => $this->app->make(StatsClient::class)->summary(Period::fromFilters([]))['status'];
+
+        $this->assertSame('ok', $status());
+        $isDown = true;
+        $this->travel(11)->minutes();
+        $this->assertSame('ok', $status());
+        $this->assertSame('ok', $status());
+        Http::assertSentCount(2);
+
+        $this->travel(48)->minutes();
+        $this->assertSame('ok', $status());
+        $this->travel(2)->minutes();
+        $this->assertSame('unavailable', $status());
+    }
+
+    public function test_a_revoked_token_hides_the_known_figures(): void
+    {
+        $code = 200;
+        Http::fake(function () use (&$code) {
+            return Http::response(self::summary(), $code);
+        });
+        $status = fn (): string => $this->app->make(StatsClient::class)->summary(Period::fromFilters([]))['status'];
+
+        $status();
+        $code = 401;
+        $this->travel(11)->minutes();
+        $this->assertSame('rejected', $status());
+    }
+
+    public function test_visitors_online_are_never_older_than_five_minutes(): void
+    {
+        $isDown = false;
+        Http::fake(function () use (&$isDown) {
+            return $isDown ? Http::response([], 500) : Http::response(['visitors' => 3]);
+        });
+        $status = fn (): string => $this->app->make(StatsClient::class)->realtime()['status'];
+
+        $status();
+        $isDown = true;
+        $this->travel(4)->minutes();
+        $this->assertSame('ok', $status());
+        $this->travel(61)->seconds();
+        $this->assertSame('unavailable', $status());
+    }
+
+    public function test_the_same_figure_is_asked_once_at_a_time(): void
+    {
+        $read = fn (): string => $this->app->make(StatsClient::class)->summary(Period::fromFilters([]))['status'];
+        $calls = 0;
+        $seenMeanwhile = null;
+        Http::fake(function () use (&$calls, &$seenMeanwhile, $read) {
+            // Une autre personne ouvre la page pendant le deuxième appel.
+            if (++$calls === 2) {
+                $seenMeanwhile = $read();
+            }
+
+            return Http::response(self::summary());
+        });
+
+        $read();
+        $this->travel(11)->minutes();
+        $this->assertSame('ok', $read());
+        $this->assertSame('ok', $seenMeanwhile);
+        $this->assertSame(2, $calls);
+    }
+
+    public function test_a_first_figure_is_awaited_then_the_place_is_freed(): void
+    {
+        $read = fn (): string => $this->app->make(StatsClient::class)->summary(Period::fromFilters([]))['status'];
+        $key = null;
+        Event::listen(function (CacheMissed $event) use (&$key): void {
+            $key ??= $event->key;
+        });
+        Sleep::fake();
+        Sleep::whenFakingSleep(function () use (&$key): void {
+            Cache::put($key, ['result' => ['status' => 'ok'], 'until' => now()->getTimestamp() + 60, 'expires' => now()->getTimestamp() + 60], 60);
+        });
+        $calls = 0;
+        $seenMeanwhile = null;
+        Http::fake(function () use (&$calls, &$seenMeanwhile, $read) {
+            if (++$calls === 1) {
+                $seenMeanwhile = $read();
+            }
+
+            return Http::response(self::summary());
+        });
+
+        $this->assertSame('ok', $read());
+        $this->assertSame('ok', $seenMeanwhile);
+        $this->assertSame(1, $calls);
+        Sleep::assertSleptTimes(1);
+        $this->assertTrue(Cache::lock($key.':lock', 1)->get());
+    }
+
+    public function test_a_figure_that_just_arrived_is_not_asked_again(): void
+    {
+        $this->fakeApi();
+        $isFirst = true;
+        // Un autre finit entre la lecture du cache et la prise du verrou.
+        Event::listen(function (CacheMissed $event) use (&$isFirst): void {
+            if ($isFirst) {
+                $isFirst = false;
+                Cache::put($event->key, ['result' => ['status' => 'ok'], 'until' => now()->getTimestamp() + 60, 'expires' => now()->getTimestamp() + 60], 60);
+            }
+        });
+
+        $this->assertSame('ok', $this->app->make(StatsClient::class)->summary(Period::fromFilters([]))['status']);
+        Http::assertNothingSent();
+    }
+
+    public function test_a_database_cache_without_its_lock_table_still_works(): void
+    {
+        config([
+            'database.connections.testing' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => ''],
+            'cache.stores.database' => ['driver' => 'database', 'connection' => 'testing', 'table' => 'cache', 'lock_table' => 'cache_locks'],
+        ]);
+        Schema::connection('testing')->create('cache', function (Blueprint $table): void {
+            $table->string('key')->primary();
+            $table->mediumText('value');
+            $table->integer('expiration');
+        });
+        $this->fakeApi();
+        $client = new StatsClient($this->app->make('config'), Cache::store('database'), new RateLimiter(Cache::store('database')));
+
+        $this->assertSame('ok', $client->summary(Period::fromFilters([]))['status']);
+        $this->assertSame('ok', $client->summary(Period::fromFilters([]))['status']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_calls_to_the_api_are_capped_each_minute(): void
+    {
+        $this->freezeTime();
+        $this->fakeApi();
+        $read = fn (int $days): string => $this->app->make(StatsClient::class)->summary(Period::fromFilters([
+            'period' => 'custom', 'from' => now()->subDays($days)->toDateString(), 'to' => now()->toDateString(),
+        ]))['status'];
+
+        for ($days = 1; $days <= StatsClient::CALLS_PER_MINUTE; $days++) {
+            $this->assertSame('ok', $read($days));
+        }
+        $this->assertSame('unavailable', $read(200));
+        $this->assertSame('ok', $read(1));
+        Http::assertSentCount(StatsClient::CALLS_PER_MINUTE);
+
+        $this->travel(61)->seconds();
+        $this->assertSame('ok', $read(200));
     }
 
     /** @param array<string, mixed> $bodies */

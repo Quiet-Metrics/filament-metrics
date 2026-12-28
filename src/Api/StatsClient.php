@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace QuietMetrics\Filament\Api;
 
+use Illuminate\Cache\RateLimiter;
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use SensitiveParameter;
 use Throwable;
 
@@ -22,7 +25,6 @@ use Throwable;
  */
 final class StatsClient
 {
-    /** L'API compte 120 requêtes par minute et par jeton. */
     public const CACHE_SECONDS = 600;
 
     /** Le temps réel, relu chaque minute par la page ouverte. */
@@ -30,6 +32,15 @@ final class StatsClient
 
     /** Un service en panne ne doit pas coûter son délai à chaque affichage. */
     public const FAILURE_CACHE_SECONDS = 60;
+
+    /** La moitié de ce que l'API accorde à un jeton : des dates changées sans fin ne l'épuisent pas. */
+    public const CALLS_PER_MINUTE = 60;
+
+    /** Service en panne : les derniers chiffres servent encore, jusqu'à six fois leur durée (une heure, cinq minutes en temps réel). */
+    private const KEPT_FACTOR = 6;
+
+    /** Plus long que le délai d'un appel, pour ne pas libérer la place avant sa fin. */
+    private const LOCK_SECONDS = 10;
 
     /** Bien au-delà d'une réponse normale : une réponse démesurée ne doit pas remplir la page. */
     private const MAX_ROWS = 500;
@@ -39,7 +50,7 @@ final class StatsClient
     /** Les mesures de `summary`, celles que la page affiche. */
     public const METRICS = ['visitors', 'pageviews', 'sessions', 'bounce_rate', 'avg_duration'];
 
-    public function __construct(private readonly Config $config, private readonly Cache $cache) {}
+    public function __construct(private readonly Config $config, private readonly Cache $cache, private readonly RateLimiter $limiter) {}
 
     /**
      * @return array<string, mixed>
@@ -191,20 +202,92 @@ final class StatsClient
 
         // Empreinte et non jeton en clair : lire le cache ne doit pas suffire
         // à l'obtenir.
-        $key = 'quiet-metrics-filament:'.hash('sha256', serialize([$origin, $publicKey, $token, $endpoint, $query]));
+        $key = 'quiet-metrics-filament:v2:'.hash('sha256', serialize([$origin, $publicKey, $token, $endpoint, $query]));
 
-        $cached = $this->cache->get($key);
-        if (is_array($cached)) {
-            return $cached;
+        $known = $this->known($key);
+        if ($known !== null && $known['until'] > now()->getTimestamp()) {
+            return $known['result'];
         }
 
-        $result = $this->fetch($origin.'/api/v1/stats/'.rawurlencode($publicKey).'/'.$endpoint, $token, $query, $shape);
+        // Un seul appel à la fois pour un même chiffre : les autres reçoivent
+        // le chiffre connu, ou attendent celui qui arrive.
+        $store = $this->cache->getStore();
+        $lock = $store instanceof LockProvider ? $store->lock($key.':lock', self::LOCK_SECONDS) : null;
+        try {
+            $isBusy = $lock?->get() === false;
+        } catch (Throwable) {
+            // Cache en base sans table `cache_locks` : mieux vaut un appel en double qu'un panel en panne.
+            [$lock, $isBusy] = [null, false];
+        }
+        if ($isBusy) {
+            return $known['result'] ?? $this->awaited($key);
+        }
 
-        // shortcut: ni verrou ni dernière bonne valeur gardée, à ajouter si des
-        // dizaines de personnes ouvrent la page à la même seconde.
-        $this->cache->put($key, $result, $result['status'] === 'ok' ? $ttl : self::FAILURE_CACHE_SECONDS);
+        try {
+            $known = $this->known($key);
+            if ($known !== null && $known['until'] > now()->getTimestamp()) {
+                return $known['result'];
+            }
 
-        return $result;
+            // Compté avant l'envoi : des appels lents et simultanés passeraient sinon le plafond.
+            $result = $this->limiter->increment('quiet-metrics-filament:calls:'.hash('sha256', $token)) <= self::CALLS_PER_MINUTE
+                ? $this->fetch($origin.'/api/v1/stats/'.rawurlencode($publicKey).'/'.$endpoint, $token, $query, $shape)
+                : ['status' => 'unavailable'];
+
+            return $this->remember($key, $result, $known, $ttl);
+        } finally {
+            // Un verrou qu'on ne peut pas rendre expire seul : le chiffre lu, lui, est bon.
+            rescue(fn () => $lock?->release(), report: false);
+        }
+    }
+
+    /**
+     * Le chiffre qu'un autre est en train de lire, un peu plus que le délai d'un appel.
+     *
+     * @return array<string, mixed>
+     */
+    private function awaited(string $key): array
+    {
+        for ($i = 0; $i < 60; $i++) {
+            Sleep::usleep(100_000);
+            if (($known = $this->known($key)) !== null) {
+                return $known['result'];
+            }
+        }
+
+        return ['status' => 'unavailable'];
+    }
+
+    /**
+     * Une panne ne remplace pas un chiffre connu, tant qu'il est gardé. Un
+     * refus, si : un jeton révoqué ne doit plus rien montrer.
+     *
+     * @param  array<string, mixed>  $result
+     * @param  array{result: array<string, mixed>, until: int, expires: int}|null  $known
+     * @return array<string, mixed>
+     */
+    private function remember(string $key, array $result, ?array $known, int $ttl): array
+    {
+        $now = now()->getTimestamp();
+        $entry = match (true) {
+            $result['status'] === 'ok' => ['result' => $result, 'until' => $now + $ttl, 'expires' => $now + $ttl * self::KEPT_FACTOR],
+            $result['status'] === 'unavailable' && ($known['result']['status'] ?? null) === 'ok' => ['until' => $now + self::FAILURE_CACHE_SECONDS] + $known,
+            default => ['result' => $result, 'until' => $now + self::FAILURE_CACHE_SECONDS, 'expires' => $now + self::FAILURE_CACHE_SECONDS],
+        };
+
+        $this->cache->put($key, $entry, $entry['expires'] - $now);
+
+        return $entry['result'];
+    }
+
+    /**
+     * @return array{result: array<string, mixed>, until: int, expires: int}|null
+     */
+    private function known(string $key): ?array
+    {
+        $entry = $this->cache->get($key);
+
+        return is_array($entry) && isset($entry['result'], $entry['until'], $entry['expires']) ? $entry : null;
     }
 
     /**

@@ -119,6 +119,12 @@ php artisan vendor:publish --tag=quiet-metrics-filament-config
 
 Answers are kept ten minutes in the application cache, the "online now" figure fifty seconds, a failure one minute: a service that does not answer does not slow down every page load.
 
+- The same figure is asked once at a time, even when several people open the page together.
+- Each application sends no more than 60 calls per minute, half of what the API grants a token.
+- If the service does not answer, the last known figures stay on screen for one hour at most (five minutes for "online now"). A refused token hides each figure the next time it is read, within ten minutes.
+
+These rules need a cache shared between requests (`redis`, `file`, or `database` with its `cache_locks` table), not `array`.
+
 ## Coming from the widget of the Laravel bridge
 
 `quiet-metrics/laravel-metrics` ships a small dashboard widget since 0.7.0. It keeps working and reads the same variables; this plugin does not depend on it. If you install both, remove `QuietMetricsWidget` from your panel: `AudienceOverview` replaces it.

@@ -119,6 +119,12 @@ php artisan vendor:publish --tag=quiet-metrics-filament-config
 
 Les réponses restent dix minutes dans le cache de l'application, le nombre de visiteurs en ligne cinquante secondes, un échec une minute : un service qui ne répond pas ne ralentit pas chaque affichage.
 
+- Un même chiffre n'est demandé qu'une fois à la fois, même si plusieurs personnes ouvrent la page ensemble.
+- Chaque application n'envoie pas plus de 60 appels par minute, la moitié de ce que l'API accorde à un jeton.
+- Si le service ne répond pas, les derniers chiffres connus restent affichés une heure au plus (cinq minutes pour les visiteurs en ligne). Un jeton refusé, lui, masque chaque chiffre dès sa lecture suivante, dix minutes au plus.
+
+Ces règles demandent un cache partagé entre les requêtes (`redis`, `file`, ou `database` avec sa table `cache_locks`), pas `array`.
+
 ## Si vous utilisiez le widget du pont Laravel
 
 `quiet-metrics/laravel-metrics` fournit un petit widget de tableau de bord depuis la version 0.7.0. Il continue de fonctionner et lit les mêmes variables ; ce plugin n'en dépend pas. Si vous installez les deux, retirez `QuietMetricsWidget` de votre panel : `AudienceOverview` le remplace.
