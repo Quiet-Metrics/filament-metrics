@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [S
 ### Added
 - **A cap on API calls**: 60 per minute at most for each application, so that changing dates endlessly cannot use up the token's allowance.
 - **Last known figures kept during an outage**, one hour at most, five minutes for the visitors online. A refused token still hides each figure the next time it is read.
+- **A security policy** ([SECURITY.md](SECURITY.md)): how to report a flaw privately. From this version on, published releases are locked and their tag cannot be moved.
 
 ### Fixed
 - Several people opening the page at the same moment no longer send the same calls twice, and a rate-limited or failed call no longer replaces figures just received.

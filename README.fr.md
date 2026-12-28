@@ -114,6 +114,7 @@ php artisan vendor:publish --tag=quiet-metrics-filament-config
 - Les filtres viennent du navigateur : seules les périodes, dates et dimensions connues atteignent l'API.
 - Chemins, référents et noms d'événements viennent des navigateurs de vos visiteurs : ils s'affichent toujours comme du texte, jamais comme du HTML ni comme un lien.
 - Une erreur affiche un message neutre, jamais la réponse du serveur.
+- Une faille à signaler ? En privé, comme l'explique [SECURITY.md](SECURITY.md).
 
 ## Cache
 

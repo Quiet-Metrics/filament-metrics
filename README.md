@@ -114,6 +114,7 @@ php artisan vendor:publish --tag=quiet-metrics-filament-config
 - Filters come from the browser: only known periods, dates and dimensions reach the API.
 - Paths, referrers and event names come from the browsers of your visitors: they are always shown as text, never as HTML nor as a link.
 - An error shows a neutral message, never the answer of the server.
+- Found a flaw? Report it privately: see [SECURITY.md](SECURITY.md).
 
 ## Cache
 
