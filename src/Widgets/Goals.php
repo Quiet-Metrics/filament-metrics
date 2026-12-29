@@ -25,19 +25,15 @@ class Goals extends Widget
             'tabs' => [],
             'active' => null,
             'columns' => [Labels::text('goals.goal'), Labels::text('goals.conversions'), Labels::text('goals.rate'), Labels::text('goals.change')],
-            'rows' => array_map(static function (array $goal): array {
-                $change = StatsClient::change($goal['value'], $goal['previous']);
-
-                return [
-                    'label' => $goal['name'],
-                    'value' => $goal['value'],
-                    'cells' => [
-                        Labels::number($goal['value']),
-                        $goal['rate'] === null ? Labels::number(null) : Labels::text('percent', ['value' => Labels::number($goal['rate'], 1)]),
-                        $change === null ? Labels::number(null) : Labels::text('percent', ['value' => ($change > 0 ? '+' : '').Labels::number($change)]),
-                    ],
-                ];
-            }, $result['goals'] ?? []),
+            'rows' => array_map(static fn (array $goal): array => [
+                'label' => $goal['name'],
+                'value' => $goal['value'],
+                'cells' => [
+                    Labels::number($goal['value']),
+                    $goal['rate'] === null ? Labels::number(null) : Labels::text('percent', ['value' => Labels::number($goal['rate'], 1)]),
+                    Labels::change(StatsClient::change($goal['value'], $goal['previous'])),
+                ],
+            ], $result['goals'] ?? []),
             'note' => null,
             'empty' => Labels::text('goals.empty'),
         ];

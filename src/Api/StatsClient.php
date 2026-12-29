@@ -20,8 +20,10 @@ use Throwable;
  * Le jeton vient de la configuration et ne quitte jamais le serveur, ni dans
  * une page ni dans une clé de cache. Toute lecture rend un tableau qui porte
  * `status` : `ok`, `not_configured`, `insecure` (adresse hors https),
- * `rejected` (401, 404), `terms` (nouvelle version des conditions à accepter),
- * `forbidden` (autre 403) ou `unavailable`. Jamais le corps d'une erreur.
+ * `rejected` (401, 404), une valeur de REFUSALS ou `forbidden` (403),
+ * `unreadable` (422 : dates ou filtre hors de ce que l'API peut lire),
+ * `whole_site` (chiffre sans détail par filtre) ou `unavailable`. Jamais le
+ * corps d'une erreur.
  */
 final class StatsClient
 {
@@ -47,6 +49,23 @@ final class StatsClient
 
     private const MAX_LABEL = 300;
 
+    /** `reason` d'un 403 de l'API => statut. */
+    private const REFUSALS = [
+        'terms_acceptance_required' => 'terms',
+        'plan_required' => 'plan',
+        'site_not_covered' => 'scope',
+        'seo_not_allowed' => 'seo_denied',
+        'account_closed' => 'account',
+    ];
+
+    public const SEVERITIES = ['critical', 'warning', 'opportunity'];
+
+    /** Où en est la Search Console du site ; seul `ready` porte des chiffres. */
+    private const GOOGLE_STATES = ['disconnected', 'broken', 'no_property', 'importing', 'ready'];
+
+    /** Le plus que l'API rend pour une liste SEO. */
+    public const SEO_ROWS = 200;
+
     /** Les mesures de `summary`, celles que la page affiche. */
     public const METRICS = ['visitors', 'pageviews', 'sessions', 'bounce_rate', 'avg_duration'];
 
@@ -57,7 +76,7 @@ final class StatsClient
      */
     public function summary(Period $period): array
     {
-        return $this->read('summary', ['period' => $period->value, 'compare' => $period->compare], static function (array $body): ?array {
+        return $this->read('summary', ['period' => $period->value, 'compare' => $period->compare] + $period->query(), static function (array $body): ?array {
             $from = Period::date($body['period']['from'] ?? null);
             $to = Period::date($body['period']['to'] ?? null);
             if ($from === null || $to === null || ! is_array($body['kpis'] ?? null)) {
@@ -89,7 +108,7 @@ final class StatsClient
      */
     public function timeseries(Period $period): array
     {
-        $query = array_filter(['period' => $period->value, 'granularity' => $period->granularity()]);
+        $query = array_filter(['period' => $period->value, 'granularity' => $period->granularity()]) + $period->query();
 
         return $this->read('timeseries', $query, static function (array $body): ?array {
             $points = [];
@@ -116,11 +135,10 @@ final class StatsClient
      */
     public function breakdown(Period $period, string $dimension, int $limit): array
     {
-        return $this->read('breakdown', ['period' => $period->value, 'dimension' => $dimension, 'limit' => $limit], static function (array $body) use ($limit): ?array {
+        return $this->read('breakdown', ['period' => $period->value, 'dimension' => $dimension, 'limit' => $limit] + $period->query(), static function (array $body) use ($limit): ?array {
             $rows = [];
             foreach (array_slice(self::rows($body['data'] ?? null), 0, $limit) as $row) {
-                $label = $row['label'] ?? null;
-                $rows[] = ['label' => is_scalar($label) ? mb_substr((string) $label, 0, self::MAX_LABEL) : null, 'value' => (int) self::number($row['value'] ?? null)];
+                $rows[] = ['label' => self::label($row['label'] ?? null), 'value' => (int) self::number($row['value'] ?? null)];
             }
 
             return ['rows' => $rows, 'capped' => (bool) ($body['capped']['any'] ?? false)];
@@ -132,6 +150,11 @@ final class StatsClient
      */
     public function goals(Period $period): array
     {
+        // L'API refuse ce filtre : les conversions ne sont comptées que pour le site entier.
+        if ($period->where !== []) {
+            return ['status' => 'whole_site'];
+        }
+
         return $this->read('goals', ['period' => $period->value, 'compare' => $period->compare], static function (array $body): ?array {
             $measured = ($body['comparison']['measured'] ?? true) !== false;
 
@@ -163,12 +186,136 @@ final class StatsClient
         }, self::REALTIME_CACHE_SECONDS);
     }
 
-    /** L'espace client de la plateforme, ou null si l'adresse n'est pas sûre. */
-    public function dashboardUrl(): ?string
+    /**
+     * L'état SEO du site : `analysed` faux tant qu'aucune analyse n'a abouti.
+     *
+     * @return array<string, mixed>
+     */
+    public function seo(): array
+    {
+        return $this->read('seo', [], static function (array $body): ?array {
+            if (! is_bool($body['analysed'] ?? null)) {
+                return null;
+            }
+
+            $declining = [];
+            foreach (self::rows($body['declining'] ?? null) as $row) {
+                $windows = is_array($row['windows'] ?? null) ? array_map(self::number(...), array_values($row['windows'])) : [];
+                if (count($windows) === 3 && ! in_array(null, $windows, true)) {
+                    $declining[] = ['label' => self::label($row['path'] ?? null), 'windows' => $windows];
+                }
+            }
+
+            return [
+                'site' => is_string($body['site'] ?? null) ? $body['site'] : '',
+                'analysed' => $body['analysed'],
+                'verified' => ($body['verification'] ?? null) === null,
+                'finished_at' => self::dateTime($body['last_crawl']['finished_at'] ?? null),
+                'pages' => self::number($body['last_crawl']['pages_crawled'] ?? null),
+                'errors' => self::number($body['pages']['error'] ?? null),
+                'score' => self::number($body['score'] ?? null),
+                'history' => array_values(array_filter(array_map(static fn (array $point): int|float|null => self::number($point['score'] ?? null), self::rows($body['score_history'] ?? null)), is_numeric(...))),
+                'issues' => array_map(static fn (string $severity): int => (int) self::number($body['open_issues'][$severity] ?? null), array_combine(self::SEVERITIES, self::SEVERITIES)),
+                'landings' => self::number($body['search_landings_30d'] ?? null),
+                // Null : trop peu d'historique pour le dire, et non « aucune page ne recule ».
+                'declining' => is_array($body['declining'] ?? null) ? $declining : null,
+            ];
+        });
+    }
+
+    /**
+     * Les problèmes ouverts, du plus urgent au moins urgent, dans la langue du panel.
+     *
+     * @return array<string, mixed>
+     */
+    public function seoIssues(): array
+    {
+        return $this->read('seo/issues', ['limit' => self::SEO_ROWS], static fn (array $body): ?array => is_array($body['data'] ?? null) ? [
+            'total' => (int) self::number($body['total'] ?? null),
+            'rows' => array_map(static fn (array $row): array => [
+                'severity' => in_array($row['severity'] ?? null, self::SEVERITIES, true) ? $row['severity'] : 'opportunity',
+                'label' => (string) self::label($row['label'] ?? null),
+                'advice' => is_string($row['advice'] ?? null) ? mb_substr($row['advice'], 0, 1000) : '',
+                'path' => self::label($row['path'] ?? null),
+                'views' => (int) self::number($row['views_30d'] ?? null),
+            ], self::rows($body['data'])),
+        ] : null, language: app()->getLocale());
+    }
+
+    /**
+     * Ce qui a changé sur le site en trente jours, vu par les analyses.
+     *
+     * @return array<string, mixed>
+     */
+    public function seoChanges(): array
+    {
+        return $this->read('seo/changes', ['days' => 30, 'limit' => self::SEO_ROWS], static fn (array $body): ?array => is_array($body['data'] ?? null) ? [
+            'rows' => array_map(static fn (array $row): array => [
+                'date' => self::dateTime($row['detected_at'] ?? null),
+                'label' => (string) self::label($row['label'] ?? null),
+                'path' => self::label($row['path'] ?? null),
+                'before' => self::label($row['before'] ?? null),
+                'after' => self::label($row['after'] ?? null),
+            ], self::rows($body['data'])),
+        ] : null, language: app()->getLocale());
+    }
+
+    /**
+     * Les positions dans Google d'après la Search Console, par requête ou par
+     * page. Sans chiffre à lire, `status` dit où en est la connexion, ou
+     * `not_published` : Google rend ses jours avec deux à trois jours de retard.
+     *
+     * @param  array<string, mixed>|null  $filters
+     * @return array<string, mixed>
+     */
+    public function searchConsole(?array $filters): array
+    {
+        $period = Period::fromFilters($filters);
+        $dimension = ($filters['google'] ?? null) === 'page' ? 'page' : 'query';
+
+        $google = $this->read('search-console', ['period' => $period->value, 'dimension' => $dimension, 'limit' => self::SEO_ROWS], static function (array $body): ?array {
+            if (! in_array($body['state'] ?? null, self::GOOGLE_STATES, true)) {
+                return null;
+            }
+
+            $figures = static fn (mixed $totals): array => array_map(
+                static fn (string $metric): int|float|null => self::number(is_array($totals) ? $totals[$metric] ?? null : null),
+                ['clicks' => 'clicks', 'impressions' => 'impressions', 'ctr' => 'ctr', 'position' => 'position'],
+            );
+            $listed = static fn (mixed $rows, string $label): array => array_map(static fn (array $row): array => [
+                'label' => (string) self::label($row[$label] ?? null),
+                ...$figures($row),
+                'previous' => self::number($row['previous_position'] ?? null),
+            ], self::rows($rows));
+
+            return [
+                'site' => is_string($body['site'] ?? null) ? $body['site'] : '',
+                'state' => $body['state'],
+                'through' => Period::date($body['data_through'] ?? null),
+                'from' => Period::date($body['period']['from'] ?? null),
+                'to' => Period::date($body['period']['to'] ?? null),
+                'totals' => $figures($body['totals'] ?? null),
+                'previous' => $figures($body['previous_totals'] ?? null),
+                'rows' => $listed($body['data'] ?? null, 'value'),
+                'up' => $listed($body['movers']['up'] ?? null, 'label'),
+                'down' => $listed($body['movers']['down'] ?? null, 'label'),
+            ];
+        });
+
+        return match (true) {
+            $google['status'] !== 'ok' => $google,
+            $google['state'] !== 'ready' => ['status' => $google['state']],
+            $google['from'] === null || $google['to'] === null || $google['through'] === null => ['status' => 'not_published'],
+            default => $google,
+        };
+    }
+
+    /** Une page de l'espace client de la plateforme, ou null si l'adresse n'est pas sûre. */
+    public function dashboardUrl(string $path = ''): ?string
     {
         $origin = $this->origin();
 
-        return $origin !== null && self::isSecure($origin) ? $origin.'/app' : null;
+        return $origin !== null && self::isSecure($origin) ? $origin.'/app'.$path : null;
     }
 
     /**
@@ -187,7 +334,7 @@ final class StatsClient
      * @param  callable(array<mixed>): ?array<string, mixed>  $shape  null : réponse 200 malformée
      * @return array<string, mixed>
      */
-    private function read(string $endpoint, array $query, callable $shape, int $ttl = self::CACHE_SECONDS): array
+    private function read(string $endpoint, array $query, callable $shape, int $ttl = self::CACHE_SECONDS, ?string $language = null): array
     {
         $publicKey = trim((string) $this->config->get('quiet-metrics-filament.public_key'));
         $token = trim((string) $this->config->get('quiet-metrics-filament.read_token'));
@@ -202,7 +349,7 @@ final class StatsClient
 
         // Empreinte et non jeton en clair : lire le cache ne doit pas suffire
         // à l'obtenir.
-        $key = 'quiet-metrics-filament:v2:'.hash('sha256', serialize([$origin, $publicKey, $token, $endpoint, $query]));
+        $key = 'quiet-metrics-filament:v3:'.hash('sha256', serialize([$origin, $publicKey, $token, $endpoint, $query, $language]));
 
         $known = $this->known($key);
         if ($known !== null && $known['until'] > now()->getTimestamp()) {
@@ -230,8 +377,10 @@ final class StatsClient
             }
 
             // Compté avant l'envoi : des appels lents et simultanés passeraient sinon le plafond.
-            $result = $this->limiter->increment('quiet-metrics-filament:calls:'.hash('sha256', $token)) <= self::CALLS_PER_MINUTE
-                ? $this->fetch($origin.'/api/v1/stats/'.rawurlencode($publicKey).'/'.$endpoint, $token, $query, $shape)
+            // Un cache qui refuse l'écriture (SQLite occupé par un autre widget) ne compte pas l'appel : la limite de l'API reste.
+            $calls = rescue(fn (): int => $this->limiter->increment('quiet-metrics-filament:calls:'.hash('sha256', $token)), 0, report: false);
+            $result = $calls <= self::CALLS_PER_MINUTE
+                ? $this->fetch($origin.'/api/v1/stats/'.rawurlencode($publicKey).'/'.$endpoint, $token, $query, $shape, $language)
                 : ['status' => 'unavailable'];
 
             return $this->remember($key, $result, $known, $ttl);
@@ -275,7 +424,8 @@ final class StatsClient
             default => ['result' => $result, 'until' => $now + self::FAILURE_CACHE_SECONDS, 'expires' => $now + self::FAILURE_CACHE_SECONDS],
         };
 
-        $this->cache->put($key, $entry, $entry['expires'] - $now);
+        // Non gardé, le chiffre lu reste bon à montrer.
+        rescue(fn () => $this->cache->put($key, $entry, $entry['expires'] - $now), report: false);
 
         return $entry['result'];
     }
@@ -285,7 +435,7 @@ final class StatsClient
      */
     private function known(string $key): ?array
     {
-        $entry = $this->cache->get($key);
+        $entry = rescue(fn () => $this->cache->get($key), report: false);
 
         return is_array($entry) && isset($entry['result'], $entry['until'], $entry['expires']) ? $entry : null;
     }
@@ -295,11 +445,11 @@ final class StatsClient
      * @param  callable(array<mixed>): ?array<string, mixed>  $shape
      * @return array<string, mixed>
      */
-    private function fetch(string $url, #[SensitiveParameter] string $token, array $query, callable $shape): array
+    private function fetch(string $url, #[SensitiveParameter] string $token, array $query, callable $shape, ?string $language): array
     {
         try {
             // Pas de redirection suivie : elle emporterait le jeton ailleurs.
-            $response = Http::withToken($token)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)->get($url, $query);
+            $response = Http::withToken($token)->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(5)->withHeaders(array_filter(['Accept-Language' => $language]))->get($url, $query);
             $body = $response->json();
             $data = $response->successful() && is_array($body) ? $shape($body) : null;
         } catch (Throwable) {
@@ -310,7 +460,12 @@ final class StatsClient
             return ['status' => 'rejected'];
         }
         if ($response->status() === 403) {
-            return ['status' => is_array($body) && ($body['reason'] ?? null) === 'terms_acceptance_required' ? 'terms' : 'forbidden'];
+            $reason = is_array($body) ? $body['reason'] ?? null : null;
+
+            return ['status' => is_string($reason) ? self::REFUSALS[$reason] ?? 'forbidden' : 'forbidden'];
+        }
+        if ($response->status() === 422) {
+            return ['status' => 'unreadable'];
         }
 
         return $data === null ? ['status' => 'unavailable'] : ['status' => 'ok'] + $data;
@@ -351,6 +506,17 @@ final class StatsClient
         }
 
         return $points;
+    }
+
+    private static function label(mixed $value): ?string
+    {
+        return is_scalar($value) ? mb_substr((string) $value, 0, self::MAX_LABEL) : null;
+    }
+
+    /** Une date avec ou sans heure, que Carbon saura lire ; null sinon. */
+    private static function dateTime(mixed $value): ?string
+    {
+        return is_string($value) && strlen($value) <= 40 && Period::date(substr($value, 0, 10)) !== null && strtotime($value) !== false ? $value : null;
     }
 
     /** Null aussi hors bornes : aucune mesure n'est négative, et un entier trop grand ne se convertit pas. */

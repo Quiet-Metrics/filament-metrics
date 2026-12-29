@@ -370,6 +370,19 @@ final class WidgetsTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    /** SQLite refuse l'écriture quand un autre widget écrit : le chiffre s'affiche, il n'est pas gardé. */
+    public function test_a_cache_that_refuses_to_answer_does_not_break_the_panel(): void
+    {
+        config([
+            'database.connections.testing' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => ''],
+            'cache.stores.database' => ['driver' => 'database', 'connection' => 'testing', 'table' => 'missing', 'lock_table' => 'missing_locks'],
+        ]);
+        $this->fakeApi();
+        $client = new StatsClient($this->app->make('config'), Cache::store('database'), new RateLimiter(Cache::store('database')));
+
+        $this->assertSame('ok', $client->summary(Period::fromFilters([]))['status']);
+    }
+
     public function test_calls_to_the_api_are_capped_each_minute(): void
     {
         $this->freezeTime();

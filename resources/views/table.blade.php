@@ -32,7 +32,11 @@
                         <tr>
                             <th scope="row" style="position: relative; width: 99%; min-width: 5.5rem; padding: 0.375rem 0.5rem; font-weight: 400; text-align: start; overflow-wrap: anywhere;">
                                 <span aria-hidden="true" style="position: absolute; inset-block: 2px; inset-inline-start: 0; width: {{ round($row['value'] / $max * 100, 1) }}%; border-radius: 0.375rem; background: color-mix(in oklab, var(--primary-500) 16%, transparent);"></span>
-                                <span style="position: relative;">{{ $row['label'] }}</span>
+                                @if ($row['filter'] ?? null)
+                                    <button type="button" wire:click="$dispatch('quiet-metrics-filter', @js($row['filter']))" title="{{ __('quiet-metrics-filament::messages.filter_by') }}" style="position: relative; text-align: start; text-decoration: underline dotted; text-underline-offset: 0.25rem; cursor: pointer;">{{ $row['label'] }}</button>
+                                @else
+                                    <span style="position: relative;">{{ $row['label'] }}</span>
+                                @endif
                             </th>
                             @foreach ($row['cells'] as $cell)
                                 <td style="padding: 0.375rem 0.5rem 0.375rem 0.25rem; text-align: end; white-space: nowrap;">{{ $cell }}</td>

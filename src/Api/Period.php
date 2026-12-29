@@ -7,7 +7,7 @@ namespace QuietMetrics\Filament\Api;
 use Illuminate\Support\Carbon;
 
 /**
- * La période et la comparaison demandées, validées.
+ * La période, la comparaison et les filtres demandés, validés.
  *
  * Les filtres viennent du navigateur (état Livewire, adresse de la page) :
  * rien n'en part vers l'API ni vers une clé de cache sans passer par ici.
@@ -18,10 +18,16 @@ final readonly class Period
 
     public const DEFAULT = '30d';
 
+    /** Ce que l'API sait filtrer, moins les événements : une page vue n'en porte pas. */
+    private const FILTERABLE = ['page', 'channel', 'referrer', 'source', 'medium', 'campaign', 'country', 'region', 'lang', 'device', 'browser', 'os'];
+
+    private const MAX_FILTER = 300;
+
     /** La borne de l'API : au-delà, elle répondrait sur 30 jours sans le dire. */
     private const MAX_DAYS = 760;
 
-    private function __construct(public string $value, public string $compare, private int $days) {}
+    /** @param array<string, string> $where dimension => valeur */
+    private function __construct(public string $value, public string $compare, private int $days, public array $where) {}
 
     /**
      * @param  array<string, mixed>|null  $filters
@@ -30,6 +36,7 @@ final readonly class Period
     {
         $preset = $filters['period'] ?? null;
         $compare = ($filters['compare'] ?? null) === 'year' ? 'year' : 'previous';
+        $where = array_filter($filters ?? [], static fn (mixed $value, string $key): bool => self::canFilter($key, $value), ARRAY_FILTER_USE_BOTH);
 
         if ($preset === 'custom') {
             $from = self::date($filters['from'] ?? null);
@@ -40,7 +47,7 @@ final readonly class Period
                 $to = min($to, Carbon::today()->toDateString());
                 $days = (int) Carbon::parse($from)->diffInDays(Carbon::parse($to)) + 1;
                 if ($from <= $to && $days <= self::MAX_DAYS) {
-                    return new self("custom:{$from}..{$to}", $compare, $days);
+                    return new self("custom:{$from}..{$to}", $compare, $days, $where);
                 }
             }
         }
@@ -52,7 +59,27 @@ final readonly class Period
             '7d' => 7,
             '12m' => 365,
             default => 31,
-        });
+        }, $where);
+    }
+
+    /**
+     * Une valeur que l'API relira telle quelle : le « ; » y sépare les filtres,
+     * et un libellé coupé à l'affichage ne désignerait plus rien.
+     */
+    public static function canFilter(string $dimension, mixed $value): bool
+    {
+        return in_array($dimension, self::FILTERABLE, true)
+            && is_string($value)
+            && preg_match('/^[^;\p{Cc}]{1,'.(self::MAX_FILTER - 1).'}$/Du', $value) === 1
+            && ! in_array($value, ['(none)', '~autres', '??'], true);
+    }
+
+    /** @return array{filters?: string} */
+    public function query(): array
+    {
+        $pairs = array_map(static fn (string $key, string $value): string => $key.':'.$value, array_keys($this->where), $this->where);
+
+        return $pairs === [] ? [] : ['filters' => implode(';', $pairs)];
     }
 
     /** Faux quand l'API a servi d'autres dates que celles choisies. */

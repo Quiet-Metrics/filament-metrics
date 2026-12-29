@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace QuietMetrics\Filament\Widgets;
 
-use Filament\Support\Icons\Heroicon;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
 use QuietMetrics\Filament\Api\StatsClient;
@@ -13,6 +12,7 @@ use QuietMetrics\Filament\Labels;
 /** Les indicateurs de la période, comparés, et les visiteurs en ligne. */
 class AudienceOverview extends StatsOverviewWidget
 {
+    use ComparesFigures;
     use ReadsStats;
 
     // Seul le temps réel est relu : le reste vient du cache dix minutes.
@@ -62,27 +62,10 @@ class AudienceOverview extends StatsOverviewWidget
 
     private function compared(Stat $stat, string $metric, int|float|null $value, int|float|null $previous): Stat
     {
-        // Un taux se compare en points, pas en pourcentage de pourcentage.
-        $isRate = $metric === 'bounce_rate';
-        $change = $isRate
-            ? ($value === null || $previous === null ? null : round($value - $previous, 1))
-            : StatsClient::change($value, $previous);
-
-        $base = Labels::text('bases.'.$this->period()->compare);
-
-        if ($change === null) {
-            return $stat->description(Labels::text('no_comparison'));
-        }
-        if ((float) $change === 0.0) {
-            return $stat->description(Labels::text('flat', ['base' => $base]));
-        }
-
-        $isUp = $change > 0;
-
-        return $stat
-            ->description(Labels::text($isRate ? 'change_points' : 'change', ['sign' => $isUp ? '+' : '-', 'value' => Labels::number(abs($change), 1), 'base' => $base]))
-            ->descriptionIcon($isUp ? Heroicon::ArrowTrendingUp : Heroicon::ArrowTrendingDown)
-            // Un taux de rebond qui monte est une mauvaise nouvelle.
-            ->color($isUp !== $isRate ? 'success' : 'danger');
+        // Un taux se compare en points, pas en pourcentage de pourcentage. Un
+        // taux de rebond qui monte est une mauvaise nouvelle.
+        return $metric === 'bounce_rate'
+            ? $this->withChange($stat, self::difference($value, $previous), 'change_points', isLowerBetter: true)
+            : $this->withChange($stat, StatsClient::change($value, $previous), 'change');
     }
 }

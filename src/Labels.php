@@ -45,6 +45,17 @@ final class Labels
         return $value === null ? '–' : (string) Number::format($value, maxPrecision: $decimals, locale: app()->getLocale());
     }
 
+    /** Une évolution : le signe est écrit, la couleur ne suffirait pas. */
+    public static function signed(int|float|null $value, int $decimals = 0): string
+    {
+        return ($value > 0 ? '+' : '').self::number($value, $decimals);
+    }
+
+    public static function change(?int $percent): string
+    {
+        return $percent === null ? self::number(null) : self::text('percent', ['value' => self::signed($percent)]);
+    }
+
     public static function duration(int|float|null $seconds): string
     {
         if ($seconds === null) {
