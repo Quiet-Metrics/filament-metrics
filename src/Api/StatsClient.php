@@ -22,8 +22,8 @@ use Throwable;
  * `status` : `ok`, `not_configured`, `insecure` (adresse hors https),
  * `rejected` (401, 404), une valeur de REFUSALS ou `forbidden` (403),
  * `unreadable` (422 : dates ou filtre hors de ce que l'API peut lire),
- * `whole_site` (chiffre sans détail par filtre) ou `unavailable`. Jamais le
- * corps d'une erreur.
+ * `whole_site` (chiffre sans détail par filtre), `busy` (plafond d'appels du
+ * plugin atteint) ou `unavailable`. Jamais le corps d'une erreur.
  */
 final class StatsClient
 {
@@ -35,8 +35,8 @@ final class StatsClient
     /** Un service en panne ne doit pas coûter son délai à chaque affichage. */
     public const FAILURE_CACHE_SECONDS = 60;
 
-    /** La moitié de ce que l'API accorde à un jeton : des dates changées sans fin ne l'épuisent pas. */
-    public const CALLS_PER_MINUTE = 60;
+    /** Les trois quarts de ce que l'API accorde à un jeton : une page en demande neuf, un filtre sept. */
+    public const CALLS_PER_MINUTE = 90;
 
     /** Service en panne : les derniers chiffres servent encore, jusqu'à six fois leur durée (une heure, cinq minutes en temps réel). */
     private const KEPT_FACTOR = 6;
@@ -49,13 +49,14 @@ final class StatsClient
 
     private const MAX_LABEL = 300;
 
-    /** `reason` d'un 403 de l'API => statut. */
+    /** `reason` d'un refus de l'API => statut. */
     private const REFUSALS = [
         'terms_acceptance_required' => 'terms',
         'plan_required' => 'plan',
         'site_not_covered' => 'scope',
         'seo_not_allowed' => 'seo_denied',
         'account_closed' => 'account',
+        'seo_unavailable' => 'switched_off',
     ];
 
     public const SEVERITIES = ['critical', 'warning', 'opportunity'];
@@ -223,6 +224,18 @@ final class StatsClient
         });
     }
 
+    /** `ok`, un échec de lecture, ou pourquoi le site n'a pas encore d'état SEO. */
+    public function seoStatus(): string
+    {
+        $seo = $this->seo();
+
+        return match (true) {
+            $seo['status'] !== 'ok' || $seo['analysed'] => $seo['status'],
+            $seo['verified'] => 'not_analysed',
+            default => 'not_verified',
+        };
+    }
+
     /**
      * Les problèmes ouverts, du plus urgent au moins urgent, dans la langue du panel.
      *
@@ -254,8 +267,8 @@ final class StatsClient
                 'date' => self::dateTime($row['detected_at'] ?? null),
                 'label' => (string) self::label($row['label'] ?? null),
                 'path' => self::label($row['path'] ?? null),
-                'before' => self::label($row['before'] ?? null),
-                'after' => self::label($row['after'] ?? null),
+                'before' => self::label($row['before_text'] ?? null),
+                'after' => self::label($row['after_text'] ?? null),
             ], self::rows($body['data'])),
         ] : null, language: app()->getLocale());
     }
@@ -381,7 +394,7 @@ final class StatsClient
             $calls = rescue(fn (): int => $this->limiter->increment('quiet-metrics-filament:calls:'.hash('sha256', $token)), 0, report: false);
             $result = $calls <= self::CALLS_PER_MINUTE
                 ? $this->fetch($origin.'/api/v1/stats/'.rawurlencode($publicKey).'/'.$endpoint, $token, $query, $shape, $language)
-                : ['status' => 'unavailable'];
+                : ['status' => 'busy'];
 
             return $this->remember($key, $result, $known, $ttl);
         } finally {
@@ -420,7 +433,7 @@ final class StatsClient
         $now = now()->getTimestamp();
         $entry = match (true) {
             $result['status'] === 'ok' => ['result' => $result, 'until' => $now + $ttl, 'expires' => $now + $ttl * self::KEPT_FACTOR],
-            $result['status'] === 'unavailable' && ($known['result']['status'] ?? null) === 'ok' => ['until' => $now + self::FAILURE_CACHE_SECONDS] + $known,
+            in_array($result['status'], ['unavailable', 'busy'], true) && ($known['result']['status'] ?? null) === 'ok' => ['until' => $now + self::FAILURE_CACHE_SECONDS] + $known,
             default => ['result' => $result, 'until' => $now + self::FAILURE_CACHE_SECONDS, 'expires' => $now + self::FAILURE_CACHE_SECONDS],
         };
 
@@ -456,13 +469,10 @@ final class StatsClient
             return ['status' => 'unavailable'];
         }
 
-        if (in_array($response->status(), [401, 404], true)) {
-            return ['status' => 'rejected'];
-        }
-        if ($response->status() === 403) {
+        if (in_array($response->status(), [401, 403, 404], true)) {
             $reason = is_array($body) ? $body['reason'] ?? null : null;
 
-            return ['status' => is_string($reason) ? self::REFUSALS[$reason] ?? 'forbidden' : 'forbidden'];
+            return ['status' => (is_string($reason) ? self::REFUSALS[$reason] ?? null : null) ?? ($response->status() === 403 ? 'forbidden' : 'rejected')];
         }
         if ($response->status() === 422) {
             return ['status' => 'unreadable'];

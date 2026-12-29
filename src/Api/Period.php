@@ -21,6 +21,9 @@ final readonly class Period
     /** Ce que l'API sait filtrer, moins les événements : une page vue n'en porte pas. */
     private const FILTERABLE = ['page', 'channel', 'referrer', 'source', 'medium', 'campaign', 'country', 'region', 'lang', 'device', 'browser', 'os'];
 
+    /** Un tableau de bord hôte a ses propres filtres, `source` ou `country` par exemple : ceux du plugin s'en distinguent. */
+    public const FILTER_PREFIX = 'qm_';
+
     private const MAX_FILTER = 300;
 
     /** La borne de l'API : au-delà, elle répondrait sur 30 jours sans le dire. */
@@ -36,7 +39,13 @@ final readonly class Period
     {
         $preset = $filters['period'] ?? null;
         $compare = ($filters['compare'] ?? null) === 'year' ? 'year' : 'previous';
-        $where = array_filter($filters ?? [], static fn (mixed $value, string $key): bool => self::canFilter($key, $value), ARRAY_FILTER_USE_BOTH);
+        $where = [];
+        foreach (self::FILTERABLE as $dimension) {
+            $value = $filters[self::FILTER_PREFIX.$dimension] ?? null;
+            if (self::canFilter($dimension, $value)) {
+                $where[$dimension] = $value;
+            }
+        }
 
         if ($preset === 'custom') {
             $from = self::date($filters['from'] ?? null);

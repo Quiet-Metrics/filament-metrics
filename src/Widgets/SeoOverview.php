@@ -41,12 +41,8 @@ class SeoOverview extends StatsOverviewWidget
     public function getDescription(): ?string
     {
         // Pour le widget posé seul : sur la page, un échec remplace les widgets.
-        $seo = $this->stats()->seo();
+        $status = $this->stats()->seoStatus();
 
-        return match (true) {
-            $seo['status'] !== 'ok' => Labels::text('status.'.$seo['status']),
-            ! $seo['analysed'] => Labels::text('status.not_analysed'),
-            default => null,
-        };
+        return $status === 'ok' ? null : Labels::text('status.'.$status);
     }
 }

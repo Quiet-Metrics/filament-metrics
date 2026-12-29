@@ -19,7 +19,7 @@ class SeoChanges extends TableWidget
 
     public function table(Table $table): Table
     {
-        return $this->figuresTable($table, Labels::text('seo.changes'), fn (): array => $this->stats()->seoChanges())
+        return $this->figuresTable($table, Labels::text('seo.changes'), fn (): array => $this->onlyIfAnalysed($this->stats()->seoChanges()), empty: 'seo.changes_none')
             ->columns([
                 TextColumn::make('date')->label(Labels::text('seo.date'))->formatStateUsing(static fn (string $state): string => Labels::date($state)),
                 TextColumn::make('label')->label(Labels::text('seo.change'))->searchable()->wrap(),

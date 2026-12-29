@@ -77,6 +77,15 @@ final class SeoPagesTest extends TestCase
         $widget->set('tableSearch', 'x')->assertForbidden();
     }
 
+    public function test_a_page_already_open_closes_with_the_right_to_see_it(): void
+    {
+        $this->fakeApi();
+        $page = Livewire::test(SearchPositions::class)->assertOk();
+        self::$seoAuthorized = false;
+
+        $page->set('filters.period', '7d')->assertForbidden();
+    }
+
     /** @param array<string, mixed> $body */
     #[DataProvider('refusals')]
     public function test_each_refusal_says_what_to_do_and_where(string $page, string $endpoint, int $code, array $body, string $message, ?string $link): void
@@ -100,6 +109,7 @@ final class SeoPagesTest extends TestCase
             'token without seo, google' => [SearchPositions::class, 'search-console', 403, ['reason' => 'seo_not_allowed'], 'does not allow SEO reading', '/api-tokens'],
             'account' => [SeoHealth::class, 'seo', 403, ['reason' => 'account_closed'], 'is closed for now', null],
             'terms' => [SeoHealth::class, 'seo', 403, ['reason' => 'terms_acceptance_required'], 'awaits your acceptance', '/conditions'],
+            'seo switched off' => [SeoHealth::class, 'seo', 404, ['reason' => 'seo_unavailable'], 'does not offer these figures', null],
             'unknown reason' => [SeoHealth::class, 'seo', 403, ['reason' => ['x']], 'refused access', null],
             'never analysed' => [SeoHealth::class, 'seo', 200, self::seo(['analysed' => false, 'last_crawl' => null, 'score' => null, 'declining' => null]), 'has not been analysed yet', '/seo'],
             'not verified' => [SeoHealth::class, 'seo', 200, self::seo(['analysed' => false, 'verification' => 'missing', 'last_crawl' => null]), 'could not check that this site is yours', '/seo'],
@@ -139,6 +149,26 @@ final class SeoPagesTest extends TestCase
     }
 
     /** Un historique trop court ne dit pas « aucune page ne recule ». */
+    public function test_an_empty_list_says_whether_the_site_was_analysed(): void
+    {
+        $empty = ['seo/issues' => ['total' => 0, 'data' => []], 'seo/changes' => ['days' => 30, 'data' => []]];
+
+        $this->fakeApi($empty);
+        $this->assertStringContainsString('No open issue in the latest analysis.', $this->text(SeoIssues::class));
+        $this->assertStringContainsString('No change found over 30 days.', $this->text(SeoChanges::class));
+    }
+
+    public function test_an_empty_list_of_a_site_never_analysed_is_not_good_news(): void
+    {
+        $this->fakeApi(['seo/issues' => ['total' => 0, 'data' => []], 'seo/changes' => ['days' => 30, 'data' => []], 'seo' => self::seo(['analysed' => false])]);
+
+        foreach ([SeoIssues::class, SeoChanges::class] as $widget) {
+            $text = $this->text($widget);
+            $this->assertStringContainsString('has not been analysed yet', $text);
+            $this->assertStringNotContainsString('No open issue', $text);
+        }
+    }
+
     public function test_an_unknown_decline_is_not_called_none(): void
     {
         $this->fakeApi(['seo' => self::seo(['declining' => null])]);

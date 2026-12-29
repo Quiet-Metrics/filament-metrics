@@ -21,9 +21,9 @@ class SeoIssues extends TableWidget
 
     public function table(Table $table): Table
     {
-        $read = fn (): array => $this->stats()->seoIssues();
+        $read = fn (): array => $this->onlyIfAnalysed($this->stats()->seoIssues());
 
-        return $this->figuresTable($table, Labels::text('seo.issues'), $read)
+        return $this->figuresTable($table, Labels::text('seo.issues'), $read, empty: 'seo.issues_none')
             ->description(static function () use ($read): ?string {
                 $total = $read()['total'] ?? 0;
 

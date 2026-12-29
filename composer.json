@@ -1,6 +1,6 @@
 {
     "name": "quiet-metrics/filament-metrics",
-    "description": "Quiet Metrics dans Filament : une page Audience et des widgets qui lisent les statistiques d'un site sur l'API de lecture.",
+    "description": "Quiet Metrics dans Filament : audience, classements, santé SEO et positions Google d'un site, lus sur l'API de lecture.",
     "type": "library",
     "license": "MIT",
     "homepage": "https://quietmetrics.dev",

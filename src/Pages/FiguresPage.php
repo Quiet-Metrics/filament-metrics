@@ -60,6 +60,12 @@ abstract class FiguresPage extends Dashboard
     /** `ok`, ou la clé du message qui remplace les chiffres. */
     abstract protected function status(): string;
 
+    /** À chaque requête Livewire, comme les widgets : les premières versions de Filament 4 et 5 ne relisent pas `canAccess()`. */
+    public function boot(): void
+    {
+        abort_unless(static::canAccess(), 403);
+    }
+
     /**
      * L'adresse de la page porte les filtres : une valeur qui n'est pas du
      * texte ferait échouer le sélecteur de dates de Filament.
@@ -81,10 +87,12 @@ abstract class FiguresPage extends Dashboard
         $this->filters = array_filter($this->filters ?? [], is_string(...)) ?: null;
     }
 
-    public function removeFilter(string $dimension): void
+    public function removeFilter(mixed $dimension): void
     {
-        unset($this->filters[$dimension]);
-        $this->updatedFilters();
+        if (is_string($dimension)) {
+            unset($this->filters[Period::FILTER_PREFIX.$dimension]);
+            $this->updatedFilters();
+        }
     }
 
     /** La même session pour tous les onglets : la période choisie suit le lecteur. */

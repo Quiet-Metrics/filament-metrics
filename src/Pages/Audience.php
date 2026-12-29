@@ -58,10 +58,10 @@ final class Audience extends FiguresPage
 
     /** Un clic sur une ligne d'un classement. La valeur vient du navigateur, donc relue. */
     #[On('quiet-metrics-filter')]
-    public function addFilter(string $dimension, string $value): void
+    public function addFilter(mixed $dimension, mixed $value): void
     {
-        if (Period::canFilter($dimension, $value)) {
-            $this->filters = [...$this->filters ?? [], $dimension => $value];
+        if (is_string($dimension) && Period::canFilter($dimension, $value)) {
+            $this->filters = [...$this->filters ?? [], Period::FILTER_PREFIX.$dimension => $value];
             $this->updatedFilters();
         }
     }

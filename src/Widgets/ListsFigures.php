@@ -17,8 +17,9 @@ trait ListsFigures
     /**
      * @param  callable(): array<string, mixed>  $read
      * @param  callable(array<string, mixed>): list<array<string, mixed>>|null  $rows
+     * @param  string  $empty  ce que dit la table quand la lecture a réussi sans rien rendre
      */
-    private function figuresTable(Table $table, string $heading, callable $read, ?callable $rows = null): Table
+    private function figuresTable(Table $table, string $heading, callable $read, ?callable $rows = null, string $empty = 'empty'): Table
     {
         return $table
             ->heading($heading)
@@ -38,10 +39,10 @@ trait ListsFigures
             })
             ->paginated([10, 25, 50, 100])
             ->defaultPaginationPageOption(25)
-            ->emptyStateHeading(static function () use ($read): string {
+            ->emptyStateHeading(static function () use ($read, $empty): string {
                 $status = $read()['status'];
 
-                return Labels::text($status === 'ok' ? 'empty' : 'no_figures');
+                return Labels::text($status === 'ok' ? $empty : 'no_figures');
             })
             ->emptyStateDescription(static function () use ($read): ?string {
                 $status = $read()['status'];

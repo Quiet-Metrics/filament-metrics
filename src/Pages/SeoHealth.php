@@ -52,12 +52,6 @@ final class SeoHealth extends FiguresPage
 
     protected function status(): string
     {
-        $seo = app(StatsClient::class)->seo();
-
-        return match (true) {
-            $seo['status'] !== 'ok' || $seo['analysed'] => $seo['status'],
-            $seo['verified'] => 'not_analysed',
-            default => 'not_verified',
-        };
+        return app(StatsClient::class)->seoStatus();
     }
 }

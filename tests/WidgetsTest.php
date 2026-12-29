@@ -394,7 +394,7 @@ final class WidgetsTest extends TestCase
         for ($days = 1; $days <= StatsClient::CALLS_PER_MINUTE; $days++) {
             $this->assertSame('ok', $read($days));
         }
-        $this->assertSame('unavailable', $read(200));
+        $this->assertSame('busy', $read(200));
         $this->assertSame('ok', $read(1));
         Http::assertSentCount(StatsClient::CALLS_PER_MINUTE);
 

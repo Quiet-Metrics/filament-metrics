@@ -3,6 +3,25 @@
 All notable changes to `quiet-metrics/filament-metrics` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- **Rankings page**: one full table (500 rows at most) with search, sorting and share of the total, for pages, sources, campaigns, places, devices and events.
+- **SEO health page**: score and its history, open issues with advice, declining pages, changes of the last 30 days.
+- **Google positions page**: queries and pages with clicks, impressions, click-through rate and average position, biggest gains and losses, from Search Console.
+- **Filter by click** on the Audience page: a page, a source, a country, a device… filters every compatible figure. Filters add up.
+- `authorizeSeo()` decides who sees the SEO and Google pages, on top of `authorize()`.
+- **One message for each case**, with the link to the remedy: plan without API access, token that does not cover the site or lacks SEO reading, account closed, terms to accept, site never analysed, Search Console not connected.
+- Seven more widgets usable on their own: `SeoOverview`, `SeoIssues`, `DecliningPages`, `SeoChanges`, `GoogleOverview`, `GoogleRanking` and `GoogleMovers`.
+
+The SEO and Google pages need a token created with the **Allow SEO reading** box: an existing token does not have it.
+
+### Changed
+- The cap on API calls goes from 60 to 90 per minute, and the page says when it is reached.
+
+### Fixed
+- A cache busy for an instant (SQLite with several widgets loading together) no longer breaks the panel.
+
 ## [0.1.1] - 2026-12-28
 
 ### Added

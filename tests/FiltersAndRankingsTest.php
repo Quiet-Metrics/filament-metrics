@@ -23,17 +23,17 @@ final class FiltersAndRankingsTest extends TestCase
         $this->fakeApi();
         $page = Livewire::test(Audience::class)->dispatch('quiet-metrics-filter', dimension: 'page', value: '/pricing');
 
-        $page->assertSet('filters.page', '/pricing')->assertSee('Page: /pricing')->assertSee('Remove this filter');
+        $page->assertSet('filters.qm_page', '/pricing')->assertSee('Page: /pricing')->assertSee('Remove this filter');
         Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/summary') && ($request['filters'] ?? null) === 'page:/pricing');
 
         $page->call('removeFilter', 'page')->assertDontSee('Page: /pricing');
-        $this->assertArrayNotHasKey('page', $page->get('filters') ?? []);
+        $this->assertArrayNotHasKey('qm_page', $page->get('filters') ?? []);
     }
 
     public function test_two_filters_are_sent_together_to_every_widget(): void
     {
         $this->fakeApi();
-        $filters = ['period' => '7d', 'page' => '/pricing', 'country' => 'FR'];
+        $filters = ['period' => '7d', 'qm_page' => '/pricing', 'qm_country' => 'FR'];
 
         foreach ([AudienceOverview::class, Breakdown::class] as $widget) {
             Livewire::withoutLazyLoading()->test($widget, ['pageFilters' => $filters])->assertOk();
@@ -43,12 +43,37 @@ final class FiltersAndRankingsTest extends TestCase
         $this->assertSame(['breakdown page:/pricing;country:FR', 'realtime -', 'summary page:/pricing;country:FR', 'timeseries page:/pricing;country:FR'], $sent);
     }
 
+    public function test_the_filters_of_a_host_dashboard_are_not_ours(): void
+    {
+        $this->fakeApi();
+        $filters = ['period' => '7d', 'source' => 'shop', 'country' => 'FR', 'page' => '/x'];
+
+        foreach ([AudienceOverview::class, Breakdown::class, Goals::class] as $widget) {
+            Livewire::withoutLazyLoading()->test($widget, ['pageFilters' => $filters])->assertOk()->assertDontSee('remove the filter');
+        }
+
+        Http::assertSent(fn (Request $request): bool => ($request['period'] ?? null) === '7d');
+        Http::assertNotSent(fn (Request $request): bool => isset($request['filters']));
+    }
+
+    /** L'état vient du navigateur : une liste à la place d'un texte se refuse, sans erreur 500. */
+    public function test_a_list_in_place_of_a_text_is_ignored(): void
+    {
+        $this->fakeApi();
+
+        Livewire::test(Audience::class)
+            ->dispatch('quiet-metrics-filter', dimension: ['page'], value: ['/x'])
+            ->call('removeFilter', ['page'])
+            ->assertOk();
+        Http::assertNotSent(fn (Request $request): bool => isset($request['filters']));
+    }
+
     /** L'API refuse un filtre sur les objectifs : aucun appel, et une phrase au lieu d'une panne. */
     public function test_goals_say_they_are_counted_for_the_whole_site(): void
     {
         Http::fake();
 
-        Livewire::withoutLazyLoading()->test(Goals::class, ['pageFilters' => ['page' => '/pricing']])->assertSee('remove the filter to see these figures');
+        Livewire::withoutLazyLoading()->test(Goals::class, ['pageFilters' => ['qm_page' => '/pricing']])->assertSee('remove the filter to see these figures');
         Http::assertNothingSent();
     }
 
@@ -58,7 +83,7 @@ final class FiltersAndRankingsTest extends TestCase
         $this->fakeApi();
 
         Livewire::test(Audience::class)->dispatch('quiet-metrics-filter', dimension: $dimension, value: $value)->assertOk();
-        $this->get(Audience::getUrl().'?'.http_build_query(['filters' => [$dimension => $value]]))->assertOk();
+        $this->get(Audience::getUrl().'?'.http_build_query(['filters' => ['qm_'.$dimension => $value]]))->assertOk();
 
         Http::assertNotSent(fn (Request $request): bool => isset($request['filters']));
     }

@@ -116,7 +116,7 @@ abstract class TestCase extends Testbench
                 ['type' => 'robots_blocking', 'severity' => 'critical', 'label' => 'Site blocked', 'advice' => 'Open robots.txt.', 'path' => null, 'views_30d' => 0, 'first_detected_at' => '2026-07-01T04:00:00+00:00'],
             ]],
             'seo/changes' => ['days' => 30, 'data' => [
-                ['detected_at' => '2026-07-14T04:00:00+00:00', 'type' => 'title_changed', 'label' => 'Title changed', 'path' => '/pricing', 'before' => 'Prices and plans', 'after' => 'Prices'],
+                ['detected_at' => '2026-07-14T04:00:00+00:00', 'type' => 'title_changed', 'label' => 'Title changed', 'path' => '/pricing', 'before' => 'raw before', 'after' => 'raw after', 'before_text' => 'Prices and plans', 'after_text' => 'Prices'],
             ]],
             'seo' => self::seo(),
             'search-console' => self::google(),
