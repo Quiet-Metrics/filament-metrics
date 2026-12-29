@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace QuietMetrics\Filament\Tests;
 
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
@@ -75,6 +76,16 @@ final class SeoPagesTest extends TestCase
         self::$seoAuthorized = false;
 
         $widget->set('tableSearch', 'x')->assertForbidden();
+    }
+
+    public function test_a_change_of_dates_that_cannot_be_read_replaces_the_figures_at_once(): void
+    {
+        $this->fakeApi();
+        $page = Livewire::test(SearchPositions::class)->assertDontSee('No figures to show');
+        Http::swap(new Factory);
+        $this->fakeApi(['search-console' => []], 422);
+
+        $page->set('filters.period', '12m')->assertSee('No figures to show')->assertDontSeeLivewire(GoogleOverview::class);
     }
 
     public function test_a_page_already_open_closes_with_the_right_to_see_it(): void

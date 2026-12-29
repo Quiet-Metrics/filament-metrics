@@ -11,6 +11,7 @@ use Filament\Navigation\NavigationItem;
 use Filament\Pages\Dashboard;
 use Filament\Pages\Dashboard\Concerns\HasFiltersForm;
 use Filament\Pages\Enums\SubNavigationPosition;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\View;
@@ -169,12 +170,14 @@ abstract class FiguresPage extends Dashboard
 
     public function content(Schema $schema): Schema
     {
-        $status = $this->status();
-
-        // Un seul message pour toute la page, plutôt qu'un par widget.
         return $schema->components([
             ...$this->controls(),
-            $status === 'ok' ? $this->getWidgetsContentComponent() : $this->message($status),
+            // Un seul message pour toute la page, plutôt qu'un par widget. Lu à
+            // l'affichage : certaines versions de Filament bâtissent la page
+            // avant de traiter le clic qui change la demande.
+            Group::make(fn (): array => [
+                ($status = $this->status()) === 'ok' ? $this->getWidgetsContentComponent() : $this->message($status),
+            ]),
         ]);
     }
 
@@ -187,9 +190,9 @@ abstract class FiguresPage extends Dashboard
     /** Les filtres posés au clic, chacun avec de quoi l'enlever. */
     protected function appliedFilters(): View
     {
-        $where = $this->period()->where;
-
-        return View::make('quiet-metrics-filament::filters')->viewData(['filters' => $where])->visible($where !== []);
+        return View::make('quiet-metrics-filament::filters')
+            ->viewData(fn (): array => ['filters' => $this->period()->where])
+            ->visible(fn (): bool => $this->period()->where !== []);
     }
 
     private function message(string $status): Section
