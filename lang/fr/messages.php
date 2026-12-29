@@ -204,6 +204,7 @@ return [
     'no_referrer' => 'Sans site référent',
     'capped' => 'Au-delà du plafond quotidien, les valeurs les moins fréquentes sont regroupées sur une ligne : aucune visite n\'est perdue.',
     'empty' => 'Rien sur cette période.',
+    'no_match' => 'Aucun résultat pour cette recherche.',
     'no_figures' => 'Pas de chiffres à afficher',
     'status' => [
         'not_configured' => 'Renseignez QUIET_METRICS_PUBLIC_KEY et QUIET_METRICS_READ_TOKEN pour afficher les chiffres de votre site.',

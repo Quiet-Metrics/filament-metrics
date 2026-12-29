@@ -204,6 +204,7 @@ return [
     'no_referrer' => 'No referring site',
     'capped' => 'Beyond the daily cap, the least frequent values are grouped on one line: no visit is lost.',
     'empty' => 'Nothing over this period.',
+    'no_match' => 'Nothing matches this search.',
     'no_figures' => 'No figures to show',
     'status' => [
         'not_configured' => 'Set QUIET_METRICS_PUBLIC_KEY and QUIET_METRICS_READ_TOKEN to show your site\'s figures.',

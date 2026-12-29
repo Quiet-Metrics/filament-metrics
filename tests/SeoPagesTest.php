@@ -158,6 +158,14 @@ final class SeoPagesTest extends TestCase
         $this->assertStringContainsString('No change found over 30 days.', $this->text(SeoChanges::class));
     }
 
+    public function test_a_search_without_result_is_not_good_news_either(): void
+    {
+        $this->fakeApi();
+
+        Livewire::withoutLazyLoading()->test(SeoIssues::class)->set('tableSearch', 'zzz')
+            ->assertSee('Nothing matches this search.')->assertDontSee('No open issue');
+    }
+
     public function test_an_empty_list_of_a_site_never_analysed_is_not_good_news(): void
     {
         $this->fakeApi(['seo/issues' => ['total' => 0, 'data' => []], 'seo/changes' => ['days' => 30, 'data' => []], 'seo' => self::seo(['analysed' => false])]);

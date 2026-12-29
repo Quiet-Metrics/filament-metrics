@@ -40,9 +40,14 @@ trait ListsFigures
             ->paginated([10, 25, 50, 100])
             ->defaultPaginationPageOption(25)
             ->emptyStateHeading(static function () use ($read, $empty): string {
-                $status = $read()['status'];
+                $result = $read();
 
-                return Labels::text($status === 'ok' ? $empty : 'no_figures');
+                return Labels::text(match (true) {
+                    $result['status'] !== 'ok' => 'no_figures',
+                    // Des lignes existent : c'est la recherche qui n'en garde aucune.
+                    ($result['rows'] ?? []) !== [] => 'no_match',
+                    default => $empty,
+                });
             })
             ->emptyStateDescription(static function () use ($read): ?string {
                 $status = $read()['status'];
