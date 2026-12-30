@@ -3,7 +3,7 @@
 All notable changes to `quiet-metrics/filament-metrics` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-30
 
 ### Added
 - **Rankings page**: one full table (500 rows at most) with search, sorting and share of the total, for pages, sources, campaigns, places, devices and events.
